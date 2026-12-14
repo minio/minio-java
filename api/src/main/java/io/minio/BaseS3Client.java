@@ -723,7 +723,7 @@ public abstract class BaseS3Client implements AutoCloseable {
                     return new ObjectWriteResponse(
                         response.headers(),
                         result.bucket(),
-                        result.location(),
+                        args.location(),
                         result.object(),
                         result.etag(),
                         response.header("x-amz-version-id"),
