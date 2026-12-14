@@ -21,6 +21,7 @@ import io.minio.errors.ErrorResponseException;
 import io.minio.errors.InvalidResponseException;
 import io.minio.errors.MinioException;
 import io.minio.messages.ListAllMyBucketsResult;
+import io.minio.messages.Part;
 import java.io.IOException;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
@@ -690,5 +691,44 @@ public class MinioClientTest {
     client.setRetry(Collections.singleton(500), 100L, 1);
     client.listBuckets();
     Assert.fail("exception should be thrown");
+  }
+
+  @Test
+  public void testCompleteMultipartUploadRegion() throws Exception {
+    MockWebServer server = new MockWebServer();
+    String body =
+        "<CompleteMultipartUploadResult>"
+            + "<Location>https://mybucket.s3.us-east-1.amazonaws.com/myobject</Location>"
+            + "<Bucket>mybucket</Bucket><Key>myobject</Key><ETag>\"etag\"</ETag>"
+            + "</CompleteMultipartUploadResult>";
+    server.enqueue(
+        new MockResponse()
+            .setResponseCode(200)
+            .setHeader(CONTENT_TYPE, "application/xml")
+            .setBody(new Buffer().writeUtf8(body)));
+    server.start();
+    try {
+      MinioAsyncClient client =
+          MinioAsyncClient.builder()
+              .endpoint(server.url(""))
+              .credentials("foo", "bar")
+              .region("us-east-1")
+              .build();
+      ObjectWriteResponse response =
+          client
+              .completeMultipartUpload(
+                  CompleteMultipartUploadArgs.builder()
+                      .bucket("mybucket")
+                      .object("myobject")
+                      .uploadId("upload-id")
+                      .parts(new Part[] {new Part(1, "etag")})
+                      .build())
+              .join();
+      Assert.assertEquals("us-east-1", response.region());
+      Assert.assertEquals("mybucket", response.bucket());
+      Assert.assertEquals("myobject", response.object());
+    } finally {
+      server.shutdown();
+    }
   }
 }
