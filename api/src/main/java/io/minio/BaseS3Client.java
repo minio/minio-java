@@ -880,16 +880,23 @@ public abstract class BaseS3Client implements AutoCloseable {
     if (args.objectLock()) headers.put("x-amz-bucket-object-lock-enabled", "true");
     if (args.forceCreate()) headers.put("x-minio-force-create", "true");
 
-    final String locationConstraint = region;
-    CreateBucketConfiguration config =
-        new CreateBucketConfiguration(
-            locationConstraint, args.locationConfig(), args.bucketConfig(), args.tags());
-
+    // S3 does not accept "us-east-1" as a LocationConstraint value; a bucket created without
+    // one lands in us-east-1 by default. Omit the element (and the whole body when nothing
+    // else is configured) for that region, as 8.6.0 did.
+    final String locationConstraint = Http.US_EAST_1.equals(region) ? null : region;
     Http.Body body = null;
-    try {
-      body = new Http.Body(config, null, null, null);
-    } catch (MinioException e) {
-      return Utils.failedFuture(e);
+    if (locationConstraint != null
+        || args.locationConfig() != null
+        || args.bucketConfig() != null
+        || args.tags() != null) {
+      CreateBucketConfiguration config =
+          new CreateBucketConfiguration(
+              locationConstraint, args.locationConfig(), args.bucketConfig(), args.tags());
+      try {
+        body = new Http.Body(config, null, null, null);
+      } catch (MinioException e) {
+        return Utils.failedFuture(e);
+      }
     }
 
     return executeAsync(
@@ -900,7 +907,7 @@ public abstract class BaseS3Client implements AutoCloseable {
                 .body(body)
                 .args(args)
                 .build(),
-            locationConstraint)
+            region)
         .thenApply(
             response -> {
               try {

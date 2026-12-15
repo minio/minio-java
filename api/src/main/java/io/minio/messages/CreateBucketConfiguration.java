@@ -29,7 +29,7 @@ import org.simpleframework.xml.Root;
 @Namespace(reference = "http://s3.amazonaws.com/doc/2006-03-01/")
 @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "URF_UNREAD_FIELD")
 public class CreateBucketConfiguration {
-  @Element(name = "LocationConstraint")
+  @Element(name = "LocationConstraint", required = false)
   private String locationConstraint;
 
   @Element(name = "Location", required = false)
