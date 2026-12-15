@@ -779,22 +779,35 @@ public class MinioAsyncClient extends BaseS3Client {
               if (uploadId[0] == null) {
                 return Utils.<ObjectWriteResponse>failedFuture(new CompletionException(cause));
               }
-              return abortMultipartUpload(abortArgs.apply(uploadId[0]))
-                  .handle(
-                      (ignored, abortError) -> {
-                        if (abortError != null) {
-                          Throwable abortCause =
-                              abortError instanceof CompletionException
-                                      && abortError.getCause() != null
-                                  ? abortError.getCause()
-                                  : abortError;
-                          cause.addSuppressed(abortCause);
-                        }
-                        if (cause != null) {
-                          throw new CompletionException(cause);
-                        }
-                        return (ObjectWriteResponse) null;
-                      });
+              CompletableFuture<AbortMultipartUploadResponse> abort;
+              try {
+                abort = abortMultipartUpload(abortArgs.apply(uploadId[0]));
+              } catch (Throwable abortSetupError) {
+                // Abort setup can fail before a future exists (for example a credentials
+                // provider throwing during region lookup); keep the original failure primary.
+                Throwable abortCause =
+                    abortSetupError instanceof CompletionException
+                            && abortSetupError.getCause() != null
+                        ? abortSetupError.getCause()
+                        : abortSetupError;
+                if (abortCause != cause) {
+                  cause.addSuppressed(abortCause);
+                }
+                return Utils.<ObjectWriteResponse>failedFuture(new CompletionException(cause));
+              }
+              return abort.<ObjectWriteResponse>handle(
+                  (ignored, abortError) -> {
+                    if (abortError != null) {
+                      Throwable abortCause =
+                          abortError instanceof CompletionException && abortError.getCause() != null
+                              ? abortError.getCause()
+                              : abortError;
+                      if (abortCause != cause) {
+                        cause.addSuppressed(abortCause);
+                      }
+                    }
+                    throw new CompletionException(cause);
+                  });
             })
         .thenCompose(f -> f);
   }
