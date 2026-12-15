@@ -96,6 +96,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import okhttp3.HttpUrl;
@@ -757,30 +758,76 @@ public class MinioAsyncClient extends BaseS3Client {
     return future;
   }
 
+  /**
+   * Aborts the multipart upload when {@code future} fails, composing the abort instead of joining
+   * it. The failure is typically delivered on an OkHttp callback thread, which counts against the
+   * dispatcher's per-host request limit until it returns; blocking it on the abort can therefore
+   * starve the abort itself when as many uploads to one host fail together as the limit allows.
+   */
+  private CompletableFuture<ObjectWriteResponse> abortMultipartUploadOnFailure(
+      CompletableFuture<ObjectWriteResponse> future,
+      String[] uploadId,
+      Function<String, AbortMultipartUploadArgs> abortArgs) {
+    return future
+        .handle(
+            (result, e) -> {
+              if (e == null) {
+                return CompletableFuture.completedFuture(result);
+              }
+              Throwable cause =
+                  e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
+              if (uploadId[0] == null) {
+                return Utils.<ObjectWriteResponse>failedFuture(new CompletionException(cause));
+              }
+              CompletableFuture<AbortMultipartUploadResponse> abort;
+              try {
+                abort = abortMultipartUpload(abortArgs.apply(uploadId[0]));
+              } catch (Throwable abortSetupError) {
+                // Abort setup can fail before a future exists (for example a credentials
+                // provider throwing during region lookup); keep the original failure primary.
+                Throwable abortCause =
+                    abortSetupError instanceof CompletionException
+                            && abortSetupError.getCause() != null
+                        ? abortSetupError.getCause()
+                        : abortSetupError;
+                if (abortCause != cause) {
+                  cause.addSuppressed(abortCause);
+                }
+                return Utils.<ObjectWriteResponse>failedFuture(new CompletionException(cause));
+              }
+              return abort.<ObjectWriteResponse>handle(
+                  (ignored, abortError) -> {
+                    if (abortError != null) {
+                      Throwable abortCause =
+                          abortError instanceof CompletionException && abortError.getCause() != null
+                              ? abortError.getCause()
+                              : abortError;
+                      if (abortCause != cause) {
+                        cause.addSuppressed(abortCause);
+                      }
+                    }
+                    throw new CompletionException(cause);
+                  });
+            })
+        .thenCompose(f -> f);
+  }
+
   private CompletableFuture<ObjectWriteResponse> composeObject(
       ComposeObjectArgs args, int partCount) {
     String[] uploadId = {null};
-    return createMultipartUpload(new CreateMultipartUploadArgs(args))
-        .thenCompose(
-            response -> {
-              uploadId[0] = response.result().uploadId();
-              return uploadParts(args, partCount, uploadId[0]);
-            })
-        .thenCompose(
-            parts ->
-                completeMultipartUpload(new CompleteMultipartUploadArgs(args, uploadId[0], parts)))
-        .exceptionally(
-            e -> {
-              if (e instanceof CompletionException) e = e.getCause();
-              if (uploadId[0] != null) {
-                try {
-                  abortMultipartUpload(new AbortMultipartUploadArgs(args, uploadId[0])).join();
-                } catch (CompletionException ex) {
-                  e.addSuppressed(ex.getCause());
-                }
-              }
-              throw new CompletionException(e);
-            });
+    return abortMultipartUploadOnFailure(
+        createMultipartUpload(new CreateMultipartUploadArgs(args))
+            .thenCompose(
+                response -> {
+                  uploadId[0] = response.result().uploadId();
+                  return uploadParts(args, partCount, uploadId[0]);
+                })
+            .thenCompose(
+                parts ->
+                    completeMultipartUpload(
+                        new CompleteMultipartUploadArgs(args, uploadId[0], parts))),
+        uploadId,
+        id -> new AbortMultipartUploadArgs(args, id));
   }
 
   /**
@@ -2090,55 +2137,46 @@ public class MinioAsyncClient extends BaseS3Client {
     final PartReader finalPartReader = partReader;
     final ByteBuffer finalBuffer = buffer;
     final int finalParallelUploads = parallelUploads;
-    return createMultipartUpload(new CreateMultipartUploadArgs(args, contentType, algorithm))
-        .thenCompose(
-            response -> {
-              uploadId[0] = response.result().uploadId();
-              // Do sequential multipart uploads
-              if (finalParallelUploads == 1) {
-                return uploadPartsSequentially(
-                    args,
-                    uploadId[0],
-                    finalPartReader,
-                    addContentSha256,
-                    addSha256Checksum,
-                    finalBuffer,
-                    args.partSize(),
-                    new ArrayList<UploadPartResponse>());
-              }
-
-              // Do sequential multipart uploads
-              return uploadPartsParallelly(
-                  args,
-                  uploadId[0],
-                  finalPartReader,
-                  addContentSha256,
-                  addSha256Checksum,
-                  finalBuffer,
-                  args.partSize(),
-                  finalParallelUploads);
-            })
-        .thenCompose(
-            responses ->
-                completeMultipartUpload(
-                    new CompleteMultipartUploadArgs(
+    return abortMultipartUploadOnFailure(
+        createMultipartUpload(new CreateMultipartUploadArgs(args, contentType, algorithm))
+            .thenCompose(
+                response -> {
+                  uploadId[0] = response.result().uploadId();
+                  // Do sequential multipart uploads
+                  if (finalParallelUploads == 1) {
+                    return uploadPartsSequentially(
                         args,
                         uploadId[0],
-                        responses.stream()
-                            .map(UploadPartResponse::part)
-                            .toArray(io.minio.messages.Part[]::new))))
-        .exceptionally(
-            e -> {
-              if (e instanceof CompletionException) e = e.getCause();
-              if (uploadId[0] != null) {
-                try {
-                  abortMultipartUpload(new AbortMultipartUploadArgs(args, uploadId[0])).join();
-                } catch (CompletionException ex) {
-                  e.addSuppressed(ex.getCause());
-                }
-              }
-              throw new CompletionException(e);
-            });
+                        finalPartReader,
+                        addContentSha256,
+                        addSha256Checksum,
+                        finalBuffer,
+                        args.partSize(),
+                        new ArrayList<UploadPartResponse>());
+                  }
+
+                  // Do sequential multipart uploads
+                  return uploadPartsParallelly(
+                      args,
+                      uploadId[0],
+                      finalPartReader,
+                      addContentSha256,
+                      addSha256Checksum,
+                      finalBuffer,
+                      args.partSize(),
+                      finalParallelUploads);
+                })
+            .thenCompose(
+                responses ->
+                    completeMultipartUpload(
+                        new CompleteMultipartUploadArgs(
+                            args,
+                            uploadId[0],
+                            responses.stream()
+                                .map(UploadPartResponse::part)
+                                .toArray(io.minio.messages.Part[]::new)))),
+        uploadId,
+        id -> new AbortMultipartUploadArgs(args, id));
   }
 
   /**
