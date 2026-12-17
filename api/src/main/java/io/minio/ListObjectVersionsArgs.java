@@ -26,6 +26,7 @@ public class ListObjectVersionsArgs extends BucketArgs {
   private String prefix;
   private String keyMarker;
   private String versionIdMarker;
+  private boolean includeUserMetadata;
 
   protected ListObjectVersionsArgs() {}
 
@@ -40,6 +41,7 @@ public class ListObjectVersionsArgs extends BucketArgs {
     this.prefix = args.prefix();
     this.keyMarker = args.keyMarker();
     this.versionIdMarker = args.versionIdMarker();
+    this.includeUserMetadata = args.includeUserMetadata();
   }
 
   public String delimiter() {
@@ -64,6 +66,10 @@ public class ListObjectVersionsArgs extends BucketArgs {
 
   public String versionIdMarker() {
     return versionIdMarker;
+  }
+
+  public boolean includeUserMetadata() {
+    return includeUserMetadata;
   }
 
   public static Builder builder() {
@@ -105,6 +111,11 @@ public class ListObjectVersionsArgs extends BucketArgs {
       operations.add(args -> args.versionIdMarker = versionIdMarker);
       return this;
     }
+
+    public Builder includeUserMetadata(boolean includeUserMetadata) {
+      operations.add(args -> args.includeUserMetadata = includeUserMetadata);
+      return this;
+    }
   }
 
   @Override
@@ -118,12 +129,20 @@ public class ListObjectVersionsArgs extends BucketArgs {
         && Objects.equals(maxKeys, that.maxKeys)
         && Objects.equals(prefix, that.prefix)
         && Objects.equals(keyMarker, that.keyMarker)
+        && includeUserMetadata == that.includeUserMetadata
         && Objects.equals(versionIdMarker, that.versionIdMarker);
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(
-        super.hashCode(), delimiter, encodingType, maxKeys, prefix, keyMarker, versionIdMarker);
+        super.hashCode(),
+        delimiter,
+        encodingType,
+        maxKeys,
+        prefix,
+        keyMarker,
+        versionIdMarker,
+        includeUserMetadata);
   }
 }

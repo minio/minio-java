@@ -1252,6 +1252,15 @@ public class MinioAsyncClient extends BaseS3Client {
    *         .maxKeys(100)
    *         .includeVersions(true)
    *         .build());
+   *
+   * // Lists object versions with user metadata of each version. User metadata is a MinIO
+   * // extension and is available in {@code Item.userMetadata()}.
+   * Iterable<Result<Item>> results = minioAsyncClient.listObjects(
+   *     ListObjectsArgs.builder()
+   *         .bucket("my-bucketname")
+   *         .includeVersions(true)
+   *         .includeUserMetadata(true)
+   *         .build());
    * }</pre>
    *
    * @param args Instance of {@link ListObjectsArgs} built using the builder
@@ -4013,6 +4022,7 @@ public class MinioAsyncClient extends BaseS3Client {
                                   result == null
                                       ? args.versionIdMarker()
                                       : result.nextVersionIdMarker())
+                              .includeUserMetadata(args.includeUserMetadata())
                               .build())
                       .join();
               result = response.result();

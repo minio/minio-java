@@ -20,18 +20,22 @@ package io.minio;
 import io.minio.errors.ErrorResponseException;
 import io.minio.errors.InvalidResponseException;
 import io.minio.errors.MinioException;
+import io.minio.messages.Item;
 import io.minio.messages.ListAllMyBucketsResult;
 import java.io.IOException;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.KeyGenerator;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
 import okio.Buffer;
 import org.junit.Assert;
 import org.junit.Test;
@@ -689,6 +693,113 @@ public class MinioClientTest {
     MinioClient client = MinioClient.builder().endpoint(server.url("")).build();
     client.setRetry(Collections.singleton(500), 100L, 1);
     client.listBuckets();
+    Assert.fail("exception should be thrown");
+  }
+
+  @Test
+  public void testListObjectVersionsWithUserMetadata() throws Exception {
+    MockWebServer server = new MockWebServer();
+    server.enqueue(
+        new MockResponse()
+            .setResponseCode(200)
+            .setHeader(CONTENT_TYPE, "application/xml")
+            .setBody(
+                new Buffer()
+                    .writeUtf8(
+                        "<ListVersionsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+                            + "<Name>mybucket</Name><Prefix></Prefix><KeyMarker></KeyMarker>"
+                            + "<VersionIdMarker></VersionIdMarker><MaxKeys>1000</MaxKeys>"
+                            + "<IsTruncated>true</IsTruncated>"
+                            + "<NextKeyMarker>object1</NextKeyMarker>"
+                            + "<NextVersionIdMarker>v1</NextVersionIdMarker>"
+                            + "<Version><Key>object1</Key><VersionId>v1</VersionId>"
+                            + "<IsLatest>true</IsLatest>"
+                            + "<LastModified>2024-01-01T00:00:00.000Z</LastModified>"
+                            + "<ETag>&quot;etag1&quot;</ETag><Size>10</Size>"
+                            + "<UserMetadata><X-Amz-Meta-Foo>bar</X-Amz-Meta-Foo></UserMetadata>"
+                            + "</Version></ListVersionsResult>")));
+    server.enqueue(
+        new MockResponse()
+            .setResponseCode(200)
+            .setHeader(CONTENT_TYPE, "application/xml")
+            .setBody(
+                new Buffer()
+                    .writeUtf8(
+                        "<ListVersionsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+                            + "<Name>mybucket</Name><Prefix></Prefix>"
+                            + "<KeyMarker>object1</KeyMarker><VersionIdMarker>v1</VersionIdMarker>"
+                            + "<MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>"
+                            + "<Version><Key>object1</Key><VersionId>v2</VersionId>"
+                            + "<IsLatest>false</IsLatest>"
+                            + "<LastModified>2024-01-02T00:00:00.000Z</LastModified>"
+                            + "<ETag>&quot;etag2&quot;</ETag><Size>20</Size>"
+                            + "<UserMetadata><X-Amz-Meta-Foo>baz</X-Amz-Meta-Foo>"
+                            + "<X-Amz-Meta-Num>2</X-Amz-Meta-Num></UserMetadata></Version>"
+                            + "<DeleteMarker><Key>object2</Key><VersionId>v3</VersionId>"
+                            + "<IsLatest>true</IsLatest>"
+                            + "<LastModified>2024-01-03T00:00:00.000Z</LastModified>"
+                            + "<UserMetadata><X-Amz-Meta-Foo>qux</X-Amz-Meta-Foo></UserMetadata>"
+                            + "</DeleteMarker></ListVersionsResult>")));
+    server.start();
+
+    MinioClient client = MinioClient.builder().endpoint(server.url("")).build();
+    List<Item> items = new ArrayList<>();
+    for (Result<Item> result :
+        client.listObjects(
+            ListObjectsArgs.builder()
+                .bucket("mybucket")
+                .includeVersions(true)
+                .includeUserMetadata(true)
+                .build())) {
+      items.add(result.get());
+    }
+
+    Assert.assertEquals(3, items.size());
+
+    Assert.assertEquals("object1", items.get(0).objectName());
+    Assert.assertEquals("v1", items.get(0).versionId());
+    Assert.assertEquals(
+        Collections.singletonMap("X-Amz-Meta-Foo", "bar"), items.get(0).userMetadata());
+
+    Assert.assertEquals("object1", items.get(1).objectName());
+    Assert.assertEquals("v2", items.get(1).versionId());
+    Map<String, String> metadata = new HashMap<>();
+    metadata.put("X-Amz-Meta-Foo", "baz");
+    metadata.put("X-Amz-Meta-Num", "2");
+    Assert.assertEquals(metadata, items.get(1).userMetadata());
+
+    Assert.assertEquals("object2", items.get(2).objectName());
+    Assert.assertTrue(items.get(2).isDeleteMarker());
+    Assert.assertEquals(
+        Collections.singletonMap("X-Amz-Meta-Foo", "qux"), items.get(2).userMetadata());
+
+    // Both pages must be requested from the versions-and-metadata route.
+    Assert.assertEquals(2, server.getRequestCount());
+    RecordedRequest request1 = server.takeRequest(5, TimeUnit.SECONDS);
+    RecordedRequest request2 = server.takeRequest(5, TimeUnit.SECONDS);
+    Assert.assertNotNull(request1);
+    Assert.assertNotNull(request2);
+    Assert.assertEquals("/mybucket", request1.getRequestUrl().encodedPath());
+    Assert.assertTrue(request1.getRequestUrl().queryParameterNames().contains("versions"));
+    Assert.assertEquals("true", request1.getRequestUrl().queryParameter("metadata"));
+    Assert.assertNull(request1.getRequestUrl().queryParameter("key-marker"));
+    Assert.assertNull(request1.getRequestUrl().queryParameter("version-id-marker"));
+    Assert.assertEquals("/mybucket", request2.getRequestUrl().encodedPath());
+    Assert.assertTrue(request2.getRequestUrl().queryParameterNames().contains("versions"));
+    Assert.assertEquals("true", request2.getRequestUrl().queryParameter("metadata"));
+    Assert.assertEquals("object1", request2.getRequestUrl().queryParameter("key-marker"));
+    Assert.assertEquals("v1", request2.getRequestUrl().queryParameter("version-id-marker"));
+
+    server.shutdown();
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void testListObjectsV1RejectsUserMetadata() {
+    ListObjectsArgs.builder()
+        .bucket("mybucket")
+        .useApiVersion1(true)
+        .includeUserMetadata(true)
+        .build();
     Assert.fail("exception should be thrown");
   }
 }

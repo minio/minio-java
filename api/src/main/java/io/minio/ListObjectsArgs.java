@@ -28,7 +28,7 @@ public class ListObjectsArgs extends BucketArgs {
   private String continuationToken; // only for ListObjectsV2.
   private boolean fetchOwner; // only for ListObjectsV2.
   private String versionIdMarker; // only for GetObjectVersions.
-  private boolean includeUserMetadata; // MinIO extension applicable to ListObjectsV2.
+  private boolean includeUserMetadata; // MinIO extension for ListObjectsV2 and versions.
   private boolean recursive;
   private boolean useApiVersion1;
   private boolean includeVersions;
@@ -104,11 +104,17 @@ public class ListObjectsArgs extends BucketArgs {
       super.validate(args);
 
       if (args.useApiVersion1() || args.includeVersions()) {
-        if (args.continuationToken() != null || args.fetchOwner() || args.includeUserMetadata()) {
+        if (args.continuationToken() != null || args.fetchOwner()) {
           throw new IllegalArgumentException(
-              "continuation token/fetch owner/include metadata are supported only"
-                  + " for list objects version 2");
+              "continuation token/fetch owner are supported only for list objects version 2");
         }
+      }
+
+      // Version listing (includeVersions) has its own route supporting metadata, so metadata is
+      // rejected only when the request is served by list objects version 1.
+      if (args.useApiVersion1() && !args.includeVersions() && args.includeUserMetadata()) {
+        throw new IllegalArgumentException(
+            "include metadata is supported only for list objects version 2 and version listing");
       }
 
       if (args.versionIdMarker != null && args.useApiVersion1()) {

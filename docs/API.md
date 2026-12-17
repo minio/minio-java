@@ -712,6 +712,15 @@ Iterable<Result<Item>> results = minioClient.listObjects(
         .maxKeys(100)
         .includeVersions(true)
         .build());
+
+// Lists object versions with user metadata of each version. User metadata is a MinIO extension
+// and is available in `Item.userMetadata()`.
+Iterable<Result<Item>> results = minioClient.listObjects(
+    ListObjectsArgs.builder()
+        .bucket("my-bucketname")
+        .includeVersions(true)
+        .includeUserMetadata(true)
+        .build());
 ```
 
 ### makeBucket(MakeBucketArgs args)
