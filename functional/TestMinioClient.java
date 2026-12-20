@@ -97,6 +97,7 @@ import io.minio.messages.ErrorResponse;
 import io.minio.messages.EventType;
 import io.minio.messages.Filter;
 import io.minio.messages.InputSerialization;
+import io.minio.messages.Item;
 import io.minio.messages.LifecycleConfiguration;
 import io.minio.messages.ListAllMyBucketsResult;
 import io.minio.messages.NotificationConfiguration;
@@ -123,6 +124,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -1104,6 +1106,112 @@ public class TestMinioClient extends TestArgs {
     }
   }
 
+  /** Returns the given metadata with lowercased keys. */
+  private static Map<String, String> lowercaseKeys(Map<String, String> metadata) {
+    Map<String, String> map = new HashMap<>();
+    for (Map.Entry<String, String> entry : metadata.entrySet()) {
+      map.put(entry.getKey().toLowerCase(Locale.US), entry.getValue());
+    }
+    return map;
+  }
+
+  /**
+   * Returns user metadata of the given item with lowercased keys and without "x-amz-meta-" prefix.
+   * The server returns other stored metadata such as content-type along with user metadata.
+   */
+  private static Map<String, String> userMetadata(Item item) {
+    Map<String, String> map = new HashMap<>();
+    for (Map.Entry<String, String> entry : item.userMetadata().entrySet()) {
+      String key = entry.getKey().toLowerCase(Locale.US);
+      if (key.startsWith("x-amz-meta-")) {
+        map.put(key.substring("x-amz-meta-".length()), entry.getValue());
+      }
+    }
+    return map;
+  }
+
+  public void testListObjectVersionsUserMetadata() throws Exception {
+    String methodName = "listObjects()";
+    String testTags = "[versions, user metadata]";
+    long startTime = System.currentTimeMillis();
+    if (endpoint.contains(".amazonaws.com")) {
+      mintIgnoredLog(methodName, testTags, startTime);
+      return;
+    }
+
+    String bucketName = getRandomName();
+    List<ObjectWriteResponse> results = new ArrayList<>();
+    try {
+      client.makeBucket(MakeBucketArgs.builder().bucket(bucketName).build());
+      try {
+        client.setBucketVersioning(
+            SetBucketVersioningArgs.builder()
+                .bucket(bucketName)
+                .config(
+                    new VersioningConfiguration(
+                        VersioningConfiguration.Status.ENABLED, null, null, null))
+                .build());
+
+        String objectName = getRandomName();
+        Map<String, String> metadata1 = new HashMap<>();
+        metadata1.put("My-Project", "Project One");
+        Map<String, String> metadata2 = new HashMap<>();
+        metadata2.put("My-Project", "Project Two");
+        metadata2.put("My-User", "jsmith");
+
+        Map<String, Map<String, String>> expectedMetadata = new HashMap<>();
+        for (Map<String, String> metadata : Arrays.asList(metadata1, metadata2)) {
+          ObjectWriteResponse result =
+              client.putObject(
+                  PutObjectArgs.builder().bucket(bucketName).object(objectName).stream(
+                          new ContentInputStream(1), 1L, null)
+                      .userMetadata(metadata)
+                      .build());
+          results.add(result);
+          expectedMetadata.put(result.versionId(), metadata);
+        }
+
+        Map<String, Item> items = new HashMap<>();
+        // maxKeys(1) makes the listing paginated to check user metadata on continuation pages too.
+        for (Result<Item> r :
+            client.listObjects(
+                ListObjectsArgs.builder()
+                    .bucket(bucketName)
+                    .includeVersions(true)
+                    .includeUserMetadata(true)
+                    .maxKeys(1)
+                    .build())) {
+          Item item = r.get();
+          items.put(item.versionId(), item);
+        }
+
+        Assertions.assertEquals(
+            expectedMetadata.size(),
+            items.size(),
+            "version count; expected=" + expectedMetadata.size() + ", got=" + items.size());
+        for (Map.Entry<String, Map<String, String>> entry : expectedMetadata.entrySet()) {
+          String versionId = entry.getKey();
+          Item item = items.get(versionId);
+          Assertions.assertNotNull(item, "version " + versionId + " not found in listing");
+          Assertions.assertEquals(objectName, item.objectName());
+          Assertions.assertNotNull(
+              item.userMetadata(), "user metadata not found for version " + versionId);
+          Assertions.assertEquals(
+              lowercaseKeys(entry.getValue()),
+              userMetadata(item),
+              "user metadata of version " + versionId);
+        }
+
+        mintSuccessLog(methodName, testTags, startTime);
+      } finally {
+        if (!results.isEmpty()) removeObjects(bucketName, results);
+        client.removeBucket(RemoveBucketArgs.builder().bucket(bucketName).build());
+      }
+    } catch (Exception e) {
+      handleException(methodName, testTags, startTime, e);
+    }
+  }
+
   public void listObjects() throws Exception {
     if (!MINT_ENV) System.out.println("listObjects()");
 
@@ -1126,6 +1234,8 @@ public class TestMinioClient extends TestArgs {
         ListObjectsArgs.builder().bucket(getRandomName()).includeVersions(true).build(),
         3,
         2);
+
+    testListObjectVersionsUserMetadata();
 
     if (isQuickTest) return;
 
