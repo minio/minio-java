@@ -691,5 +691,4 @@ public class MinioClientTest {
     client.listBuckets();
     Assert.fail("exception should be thrown");
   }
-
 }
