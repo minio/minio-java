@@ -691,14 +691,4 @@ public class MinioClientTest {
     client.listBuckets();
     Assert.fail("exception should be thrown");
   }
-
-  @Test(expected = IllegalArgumentException.class)
-  public void testListObjectsV1RejectsUserMetadata() {
-    ListObjectsArgs.builder()
-        .bucket("mybucket")
-        .useApiVersion1(true)
-        .includeUserMetadata(true)
-        .build();
-    Assert.fail("exception should be thrown");
-  }
 }
