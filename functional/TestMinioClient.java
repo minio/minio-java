@@ -1182,7 +1182,9 @@ public class TestMinioClient extends TestArgs {
                     .maxKeys(1)
                     .build())) {
           Item item = r.get();
-          items.put(item.versionId(), item);
+          Assertions.assertNull(
+              items.put(item.versionId(), item),
+              "duplicate version " + item.versionId() + " in listing");
         }
 
         Assertions.assertEquals(
