@@ -1168,8 +1168,13 @@ public class TestMinioClient extends TestArgs {
                       .userMetadata(metadata)
                       .build());
           results.add(result);
+          Assertions.assertNotNull(
+              result.versionId(), "version ID not returned for write " + results.size());
           expectedMetadata.put(result.versionId(), metadata);
         }
+        // Each write must have its own version ID for the checks below to cover both versions.
+        Assertions.assertEquals(
+            results.size(), expectedMetadata.size(), "writes returned the same version ID");
 
         Map<String, Item> items = new HashMap<>();
         // maxKeys(1) makes the listing paginated to check user metadata on continuation pages too.
@@ -1188,9 +1193,9 @@ public class TestMinioClient extends TestArgs {
         }
 
         Assertions.assertEquals(
-            expectedMetadata.size(),
+            results.size(),
             items.size(),
-            "version count; expected=" + expectedMetadata.size() + ", got=" + items.size());
+            "version count; expected=" + results.size() + ", got=" + items.size());
         for (Map.Entry<String, Map<String, String>> entry : expectedMetadata.entrySet()) {
           String versionId = entry.getKey();
           Item item = items.get(versionId);
@@ -1211,6 +1216,9 @@ public class TestMinioClient extends TestArgs {
       }
     } catch (Exception e) {
       handleException(methodName, testTags, startTime, e);
+    } catch (AssertionError e) {
+      // Jupiter assertions throw AssertionError, which is not an Exception.
+      handleException(methodName, testTags, startTime, new Exception(e));
     }
   }
 
