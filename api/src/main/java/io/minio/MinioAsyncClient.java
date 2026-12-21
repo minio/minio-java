@@ -757,6 +757,32 @@ public class MinioAsyncClient extends BaseS3Client {
     return future;
   }
 
+  /**
+   * Aborts the multipart upload, if one was created ({@code args} is non-null), then fails with the
+   * original error {@code e}; an abort failure is added to it as suppressed. The abort is composed,
+   * not joined: the failure is delivered on an OkHttp callback thread, and blocking it can starve
+   * the abort of a dispatcher slot (see #1736).
+   */
+  private <T> CompletableFuture<T> abortMultipartUpload(
+      Throwable e, AbortMultipartUploadArgs args) {
+    Throwable cause = e instanceof CompletionException ? e.getCause() : e;
+    if (args == null) return Utils.failedFuture(cause);
+    CompletableFuture<AbortMultipartUploadResponse> abort;
+    try {
+      abort = abortMultipartUpload(args);
+    } catch (RuntimeException ex) {
+      abort = Utils.failedFuture(ex);
+    }
+    return abort.handle(
+        (response, ex) -> {
+          if (ex != null) {
+            Throwable suppressed = ex instanceof CompletionException ? ex.getCause() : ex;
+            if (suppressed != cause) cause.addSuppressed(suppressed);
+          }
+          throw new CompletionException(cause);
+        });
+  }
+
   private CompletableFuture<ObjectWriteResponse> composeObject(
       ComposeObjectArgs args, int partCount) {
     String[] uploadId = {null};
@@ -769,18 +795,16 @@ public class MinioAsyncClient extends BaseS3Client {
         .thenCompose(
             parts ->
                 completeMultipartUpload(new CompleteMultipartUploadArgs(args, uploadId[0], parts)))
-        .exceptionally(
-            e -> {
-              if (e instanceof CompletionException) e = e.getCause();
-              if (uploadId[0] != null) {
-                try {
-                  abortMultipartUpload(new AbortMultipartUploadArgs(args, uploadId[0])).join();
-                } catch (CompletionException ex) {
-                  e.addSuppressed(ex.getCause());
-                }
-              }
-              throw new CompletionException(e);
-            });
+        .handle(
+            (result, e) ->
+                e == null
+                    ? CompletableFuture.completedFuture(result)
+                    : this.<ObjectWriteResponse>abortMultipartUpload(
+                        e,
+                        uploadId[0] == null
+                            ? null
+                            : new AbortMultipartUploadArgs(args, uploadId[0])))
+        .thenCompose(f -> f);
   }
 
   /**
@@ -2127,18 +2151,16 @@ public class MinioAsyncClient extends BaseS3Client {
                         responses.stream()
                             .map(UploadPartResponse::part)
                             .toArray(io.minio.messages.Part[]::new))))
-        .exceptionally(
-            e -> {
-              if (e instanceof CompletionException) e = e.getCause();
-              if (uploadId[0] != null) {
-                try {
-                  abortMultipartUpload(new AbortMultipartUploadArgs(args, uploadId[0])).join();
-                } catch (CompletionException ex) {
-                  e.addSuppressed(ex.getCause());
-                }
-              }
-              throw new CompletionException(e);
-            });
+        .handle(
+            (result, e) ->
+                e == null
+                    ? CompletableFuture.completedFuture(result)
+                    : this.<ObjectWriteResponse>abortMultipartUpload(
+                        e,
+                        uploadId[0] == null
+                            ? null
+                            : new AbortMultipartUploadArgs(args, uploadId[0])))
+        .thenCompose(f -> f);
   }
 
   /**
