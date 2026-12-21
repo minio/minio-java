@@ -1248,6 +1248,7 @@ public abstract class BaseS3Client implements AutoCloseable {
     if (args.versionIdMarker() != null) {
       queryParams.put("version-id-marker", args.versionIdMarker());
     }
+    if (args.includeUserMetadata()) queryParams.put("metadata", "true");
     queryParams.put("versions", "");
 
     return executeGetAsync(args, null, queryParams)

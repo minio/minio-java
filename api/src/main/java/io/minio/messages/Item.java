@@ -121,7 +121,10 @@ public abstract class Item {
     return owner;
   }
 
-  /** Returns user metadata. This is MinIO specific extension to ListObjectsV2. */
+  /**
+   * Returns user metadata. This is MinIO specific extension to ListObjectsV2 and
+   * ListObjectVersions; it is populated only when user metadata is requested in listing.
+   */
   public Map<String, String> userMetadata() {
     return (userMetadata == null) ? null : userMetadata.get();
   }
