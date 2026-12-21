@@ -24,6 +24,7 @@ import okhttp3.Headers;
 /** Common response of {@link ObjectWriteResponse} and {@link PutObjectFanOutResponse}. */
 public class GenericUploadResponse extends GenericResponse {
   private String etag;
+  private String location;
   private ZonedDateTime lastModified;
   private String checksumCRC32;
   private String checksumCRC32C;
@@ -76,6 +77,7 @@ public class GenericUploadResponse extends GenericResponse {
     super(headers, bucket, region, object);
     this.etag = etag;
     if (result != null) {
+      this.location = result.location();
       this.checksumType = result.checksumType();
       this.checksumCRC32 = result.checksumCRC32();
       this.checksumCRC32C = result.checksumCRC32C();
@@ -87,6 +89,10 @@ public class GenericUploadResponse extends GenericResponse {
 
   public String etag() {
     return etag;
+  }
+
+  public String location() {
+    return location;
   }
 
   public ZonedDateTime lastModified() {
