@@ -887,7 +887,13 @@ public abstract class BaseS3Client implements AutoCloseable {
 
     Http.Body body = null;
     try {
-      body = new Http.Body(config, null, null, null);
+      if (!(baseUrl.awsDomainSuffix() != null
+          && locationConstraint.equals(Http.US_EAST_1)
+          && args.locationConfig() == null
+          && args.bucketConfig() == null
+          && args.tags() == null)) {
+        body = new Http.Body(config, null, null, null);
+      }
     } catch (MinioException e) {
       return Utils.failedFuture(e);
     }
